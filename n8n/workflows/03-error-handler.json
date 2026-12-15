@@ -1,0 +1,186 @@
+{
+  "id": "lendloopErrorWf1",
+  "name": "LendLoop · Error handler",
+  "description": null,
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "00000000-0000-4000-8000-000000000028",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep error details useful but free of personal data (emails).\nconst redact = (s) => String(s ?? 'unknown error').replace(/[^\\s@<>]+@[^\\s@<>]+/g, '[email]').slice(0, 200);\n// Summarise the failure without copying any payload data into the alert.\nconst { execution = {}, workflow = {} } = $input.first().json;\nreturn [{ json: {\n  executionId: String(execution.id ?? Date.now()),\n  summary: (workflow.name ?? 'Unknown workflow') + ' failed at \"' + (execution.lastNodeExecuted ?? '?') + '\": ' + redact(execution.error?.message),\n  url: execution.url ?? '',\n} }];"
+      },
+      "id": "00000000-0000-4000-8000-000000000029",
+      "name": "Summarise (no personal data)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop alerts <alerts@lendloop.local>",
+        "toEmail": "={{ $env.LENDLOOP_OPS_EMAIL }}",
+        "subject": "=[LendLoop] Automation failure",
+        "emailFormat": "text",
+        "text": "={{ $json.summary }}\n\nExecution: {{ $json.url }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000030",
+      "name": "Email ops",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        480
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "lendloopMailpit1",
+          "name": "Mailpit SMTP (local)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "webhookId": "d9f7e4c6-3b5a-4c8d-9e0f-2a3b4c5d6e7f"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { payload: { idempotencyKey: 'error:' + $json.executionId, kind: 'workflow_error', status: 'failed', detail: $json.summary } } };"
+      },
+      "id": "00000000-0000-4000-8000-000000000031",
+      "name": "Build error record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<raw body>\". The secret is read from the\n// container environment, so it never appears in this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\nreturn { json: { body, timestamp, signature } };"
+      },
+      "id": "00000000-0000-4000-8000-000000000032",
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "00000000-0000-4000-8000-000000000033",
+      "name": "Record error in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Summarise (no personal data)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarise (no personal data)": {
+      "main": [
+        [
+          {
+            "node": "Email ops",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build error record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build error record": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Record error in Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": null,
+  "tags": []
+}
