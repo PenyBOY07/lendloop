@@ -9,6 +9,16 @@ loan shows its own automation history.
 
 **Stack:** Next.js 16 (App Router) · Clerk · Convex · n8n (self-hosted, Docker) · TypeScript · Tailwind v4
 
+| Public landing page (name and category only) | Board, with category filter |
+| --- | --- |
+| ![Landing page](docs/screenshots/landing.jpg) | ![Board](docs/screenshots/board.jpg) |
+| **Incoming request, with n8n's write-back** | **Admin: people and the audit log** |
+| ![Incoming requests](docs/screenshots/incoming.jpg) | ![Admin](docs/screenshots/admin.jpg) |
+
+The email n8n sent for that request, caught by Mailpit:
+
+![Request email in Mailpit](docs/screenshots/email.jpg)
+
 ---
 
 ## Contents
@@ -20,7 +30,9 @@ loan shows its own automation history.
 - [Integration security](#integration-security)
 - [Reliability and failure handling](#reliability-and-failure-handling)
 - [Data minimisation](#data-minimisation)
+- [OWASP Top 10 mapping](#owasp-top-10-mapping)
 - [Verifying it works](#verifying-it-works)
+- [Known limitations](#known-limitations)
 - [Production notes](#production-notes)
 - [Project layout](#project-layout)
 
@@ -353,6 +365,26 @@ Delivered outbox rows are pruned after 30 days by a daily Convex cron.
 
 ---
 
+## OWASP Top 10 mapping
+
+How the [OWASP Top 10 (2021)](https://owasp.org/Top10/) applies here, including
+the gaps.
+
+| Risk | What LendLoop does |
+| --- | --- |
+| **A01 Broken Access Control** | Every Convex query and mutation checks the caller (`requireUser`, `requireAdmin`, owner and borrower checks). Identity comes only from the verified JWT. `setRole` can't be called from a browser. The public query returns only name and category. `npm run check:rbac` tests 12 forbidden actions |
+| **A02 Cryptographic Failures** | HMAC-SHA256 with random 256-bit secrets and constant-time comparison. Secrets live only in env vars, never in code or workflow JSON. n8n encrypts stored credentials. Locally everything is plain HTTP on `127.0.0.1`; production needs HTTPS everywhere |
+| **A03 Injection** | Convex has no query string to inject into: queries are typed index lookups, and every argument is checked by a validator. Free text is trimmed and length-limited. React escapes output, and emails are plain text, not HTML |
+| **A04 Insecure Design** | Loan status changes only through server-side transitions. Events go through a transactional outbox, and every automation write is idempotent. Personal data is left out by design (see Data minimisation) |
+| **A05 Security Misconfiguration** | n8n and Mailpit ports bind to `127.0.0.1` only, n8n telemetry is off, and Code nodes may load only `crypto`. A missing secret fails closed (`500`), and callers get a bare `401` with no reason. Gap: workflows can read env vars (see Known limitations) |
+| **A06 Vulnerable and Outdated Components** | Docker images are pinned to exact versions and npm uses a lockfile. Gap: no automated dependency scanning (Dependabot, `npm audit` in CI) yet |
+| **A07 Identification and Authentication Failures** | Clerk handles sign-in, sessions and bot protection. Convex accepts only tokens from the configured Clerk issuer with `aud: "convex"` |
+| **A08 Software and Data Integrity Failures** | Every request between Convex and n8n is signed over its timestamp, path and raw body. Workflows live in git, and the export script refuses to write any secret |
+| **A09 Security Logging and Monitoring Failures** | The audit log records every use of admin powers. The admin page lists failed deliveries, n8n workflow errors and failed reminders, and the error workflow emails ops. Rejected signatures are logged with the reason. Gap: no paging or external alerting yet |
+| **A10 Server-Side Request Forgery** | No user-supplied URL is ever fetched. Convex only calls the webhook URL in its env, and n8n only calls the Convex URL in its env |
+
+---
+
 ## Verifying it works
 
 Checks run locally:
@@ -384,6 +416,38 @@ Or open it in the n8n editor and click **Execute workflow**.
 to write them back to `n8n/workflows/`. The export strips instance-specific
 fields such as project ids, timestamps and version ids. `docker compose up`
 re-imports from the repo, so the repo is the source of truth.
+
+---
+
+## Known limitations
+
+- **n8n workflows can read the encryption key.** `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`
+  lets workflows read the HMAC secrets through `$env`, and `N8N_ENCRYPTION_KEY`
+  sits in the same `n8n/.env`. So anyone who can edit a workflow could also
+  read the key that encrypts n8n's stored credentials. That's acceptable on a
+  local machine where you're the only editor. In production, pass the key
+  with `N8N_ENCRYPTION_KEY_FILE` (a Docker or Kubernetes secret file) or a
+  secrets manager, keep the HMAC secrets in n8n credentials, set
+  `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`, and limit who can edit workflows.
+- **Reminders are at-least-once.** If a reminder email goes out but the
+  write-back to Convex fails, the next run sends it again. Loan-event emails
+  are protected by n8n's dedupe step. Reminders rely on Convex's "reminded
+  today" record, which is only written by that write-back.
+- **Dates are UTC.** Loan dates are plain calendar dates. Request, approve,
+  return and cancel rules accept any date that is "today" somewhere in the
+  world, so local time works. But "overdue" and the reminder schedule use
+  UTC, so for users far from UTC a loan can show overdue, or get its
+  reminder, up to a day off from their local date.
+- **No rate limiting yet.** Nothing limits how often a signed-in user can
+  call mutations, or how often anyone can hit `/n8n/*` or the n8n webhook.
+  Forged requests are rejected before any work happens, but a flood still
+  costs compute. Production would use `@convex-dev/rate-limiter` for
+  per-user limits and rate limits at the proxy.
+- **Replays inside the 5-minute window.** Someone who can capture a signed
+  request can re-send it to the same endpoint for up to 5 minutes. Writes are
+  idempotent, so that changes nothing, but a replayed `/n8n/overdue-loans`
+  call returns the same list. HTTPS stops the capture. A nonce store would
+  stop the replay too.
 
 ---
 
