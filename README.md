@@ -285,8 +285,9 @@ from `n8n/.env`.
 
 **Idempotency.**
 
-- Each outbox row id is the event id. n8n's *Remove Duplicates* node drops
-  repeats across executions.
+- Each outbox row id is the event id. n8n's *Remove Duplicates* node remembers
+  the ids it has seen (across executions) and drops repeats, so a retried or
+  replayed event sends no second email.
 - Write-backs upsert on `idempotencyKey`. `sent` is terminal, so a late retry
   reporting `failed` can't overwrite a success, and a failure can later be
   upgraded to `sent`.
