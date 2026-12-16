@@ -103,7 +103,8 @@ export const deliver = internalAction({
           headers: {
             "Content-Type": "application/json",
             [TIMESTAMP_HEADER]: timestamp,
-            [SIGNATURE_HEADER]: await sign(secret, timestamp, body),
+            // Signs the webhook's path too, which n8n checks.
+            [SIGNATURE_HEADER]: await sign(secret, timestamp, new URL(url).pathname, body),
           },
           body,
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

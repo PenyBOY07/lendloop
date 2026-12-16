@@ -262,16 +262,27 @@ users, bypassing the UI, and checks that each forbidden action is rejected.
 
 ```
 X-LendLoop-Timestamp: <unix seconds>
-X-LendLoop-Signature: v1=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>
+X-LendLoop-Signature: v1=<hex HMAC-SHA256(secret, "<timestamp>.<path>.<raw body>")>
 ```
 
-- The signature covers the exact raw bytes received. n8n's webhook has
-  `rawBody` enabled and Convex reads `request.text()` before parsing.
-- Requests more than 5 minutes old are rejected, which limits replay.
+- The signature covers the raw bytes as received. n8n's webhook has `rawBody`
+  enabled, and its verifier rejects a request with no raw body rather than
+  re-encoding the parsed JSON. Convex reads `request.text()` before parsing.
+- The path (`/n8n/overdue-loans`, `/n8n/automation-events`,
+  `/webhook/lendloop-loan-events`) is signed too, so a signature made for one
+  endpoint is rejected by every other.
+- Headers must be well formed before any crypto runs: an integer timestamp, and
+  `v1=` followed by exactly 64 lowercase hex characters.
+- Requests more than 5 minutes old are rejected. Inside that window a replay
+  still verifies, so the receivers are idempotent: n8n drops a repeated
+  `eventId`, and a repeated write-back changes nothing.
 - Comparison is constant-time: `crypto.subtle.verify` in Convex,
   `crypto.timingSafeEqual` in n8n.
-- Each direction has its own secret, so a leaked n8n-side secret can't be used
-  to forge events into n8n, and vice versa.
+- Each direction has its own secret. Both sides hold both secrets (each signs
+  with one and verifies with the other), so this doesn't contain a full
+  compromise of either side. What it does give: a request signed for one
+  direction is never valid in the other, and each secret can be rotated on its
+  own.
 - The `v1=` prefix lets the scheme change later without breaking old callers.
 - Callers only ever see a generic `401`. The reason (missing, stale, mismatch)
   is logged on the server. Bodies over 16 KB are rejected, a missing secret is
@@ -341,9 +352,12 @@ Checks run locally:
   one email in Mailpit, and the loan card shows "… email sent just now".
 - **Overdue reminders:** the first run emails the overdue borrower and records
   `sent`. A second run the same day finds 0 loans and sends nothing.
-- **Signatures:** unsigned, tampered and stale requests get `401` from both
-  Convex (`node scripts/signed-request.mjs /n8n/overdue-loans '{}' --tamper` /
-  `--stale`) and the n8n webhook. A repeated write-back returns `duplicate`.
+- **Signatures:** unsigned, tampered, stale, malformed and wrong-endpoint
+  requests get `401` from both Convex and the n8n webhook. For Convex:
+  `node scripts/signed-request.mjs /n8n/overdue-loans '{}' --tamper` (also
+  `--stale`, `--wrong-path`, `--bad-timestamp`). A repeated write-back returns
+  `duplicate`, and replaying a delivered loan event to n8n returns `202` and
+  sends no email.
 - **Failure path:** with Mailpit stopped (`docker compose stop mailpit`), the
   loan shows "email failed" and the error workflow records the failure on the
   admin page.

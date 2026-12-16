@@ -7,8 +7,9 @@ import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verify } from "./lib/hmac";
 /**
  * HTTP endpoints called by n8n (n8n -> Convex direction).
  * Every route verifies an HMAC signature made with N8N_TO_CONVEX_HMAC_SECRET
- * (a different secret from the Convex -> n8n one, so leaking one doesn't let
- * an attacker forge traffic in the other direction).
+ * over the timestamp, this route's path and the raw body. The Convex -> n8n
+ * direction uses a different secret, so a request signed for one direction
+ * is never valid in the other.
  */
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -34,6 +35,7 @@ async function readSignedBody(request: Request): Promise<string | Response> {
     secret,
     request.headers.get(TIMESTAMP_HEADER),
     request.headers.get(SIGNATURE_HEADER),
+    new URL(request.url).pathname,
     raw,
   );
   if (!check.ok) {

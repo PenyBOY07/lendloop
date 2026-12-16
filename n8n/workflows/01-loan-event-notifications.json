@@ -25,7 +25,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Verifies the HMAC-SHA256 signature Convex puts on every loan event\n// (Convex -> n8n direction). Rejects missing, stale (>5 min) or altered requests.\nconst crypto = require('crypto');\nconst secret = $env.CONVEX_TO_N8N_HMAC_SECRET;\nconst MAX_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = String(headers['x-lendloop-signature'] ?? '').replace(/^v1=/, '');\n\n// Verify against the exact bytes Convex signed (Webhook \"Raw Body\" option).\nconst rawBody = item.binary?.data\n  ? (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8')\n  : JSON.stringify(item.json.body);\n\nlet valid = false;\nlet reason = 'ok';\nif (!secret) reason = 'secret not configured';\nelse if (!timestamp || !signature) reason = 'missing signature';\nelse if (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS) reason = 'stale timestamp';\nelse {\n  const expected = crypto.createHmac('sha256', secret).update(timestamp + '.' + rawBody).digest();\n  const given = Buffer.from(signature, 'hex');\n  // Constant-time comparison: no timing side channel.\n  valid = given.length === expected.length && crypto.timingSafeEqual(given, expected);\n  if (!valid) reason = 'signature mismatch';\n}\n\n// Only the verified event moves on: headers and raw body are dropped here.\nreturn [{ json: { valid, reason, event: valid ? JSON.parse(rawBody) : null } }];"
+        "jsCode": "// Verifies the HMAC-SHA256 signature Convex puts on every loan event\n// (Convex -> n8n direction). Rejects missing, malformed, stale (>5 min) or\n// altered requests, and requests signed for a different endpoint.\nconst crypto = require('crypto');\nconst secret = $env.CONVEX_TO_N8N_HMAC_SECRET;\nconst MAX_SKEW_SECONDS = 300;\nconst PATH = '/webhook/lendloop-loan-events'; // Convex signs the path it posts to\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\n// Strict formats: integer seconds, and \"v1=\" + exactly 64 lowercase hex chars.\nconst sig = /^v1=([0-9a-f]{64})$/.exec(String(headers['x-lendloop-signature'] ?? ''));\n\nlet valid = false;\nlet reason = 'ok';\nlet rawBody = null;\nif (!secret) reason = 'secret not configured';\n// Verify only the exact bytes Convex sent (Webhook \"Raw Body\" option). Never\n// re-encode the parsed JSON: that could differ from what was signed.\nelse if (!item.binary?.data) reason = 'raw body missing';\nelse if (!/^\\d{1,12}$/.test(timestamp) || !sig) reason = 'missing or malformed signature headers';\nelse if (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS) reason = 'stale timestamp';\nelse {\n  rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n  const expected = crypto.createHmac('sha256', secret).update(timestamp + '.' + PATH + '.' + rawBody).digest();\n  // Constant-time comparison (no timing side channel); both are 32 bytes.\n  valid = crypto.timingSafeEqual(Buffer.from(sig[1], 'hex'), expected);\n  if (!valid) reason = 'signature mismatch';\n}\n\n// Only the verified event moves on: headers and raw body are dropped here.\nreturn [{ json: { valid, reason, event: valid ? JSON.parse(rawBody) : null } }];"
       },
       "id": "00000000-0000-4000-8000-000000000002",
       "name": "Verify HMAC signature",
@@ -196,7 +196,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<raw body>\". The secret is read from the\n// container environment, so it never appears in this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\nreturn { json: { body, timestamp, signature } };"
+        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<path>.<raw body>\". The path ties the\n// signature to one endpoint, and the HTTP node below calls exactly $json.path.\n// The secret is read from the container environment, so it never appears in\n// this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst path = '/n8n/automation-events';\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + path + '.' + body).digest('hex');\nreturn { json: { path, body, timestamp, signature } };"
       },
       "id": "00000000-0000-4000-8000-000000000012",
       "name": "Sign write-back",
@@ -210,7 +210,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/automation-events",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL + $json.path }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -247,7 +247,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<raw body>\". The secret is read from the\n// container environment, so it never appears in this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\nreturn { json: { body, timestamp, signature } };"
+        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<path>.<raw body>\". The path ties the\n// signature to one endpoint, and the HTTP node below calls exactly $json.path.\n// The secret is read from the container environment, so it never appears in\n// this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst path = '/n8n/automation-events';\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + path + '.' + body).digest('hex');\nreturn { json: { path, body, timestamp, signature } };"
       },
       "id": "00000000-0000-4000-8000-000000000014",
       "name": "Sign failure write-back",
@@ -261,7 +261,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/automation-events",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL + $json.path }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

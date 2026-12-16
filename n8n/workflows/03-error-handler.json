@@ -76,7 +76,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<raw body>\". The secret is read from the\n// container environment, so it never appears in this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\nreturn { json: { body, timestamp, signature } };"
+        "jsCode": "// Signs an outgoing request to Convex (n8n -> Convex direction).\n// HMAC-SHA256 over \"<timestamp>.<path>.<raw body>\". The path ties the\n// signature to one endpoint, and the HTTP node below calls exactly $json.path.\n// The secret is read from the container environment, so it never appears in\n// this workflow's JSON.\nconst crypto = require('crypto');\nconst secret = $env.N8N_TO_CONVEX_HMAC_SECRET;\nif (!secret) throw new Error('N8N_TO_CONVEX_HMAC_SECRET is not set');\n\nconst path = '/n8n/automation-events';\nconst body = JSON.stringify($json.payload ?? {});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + path + '.' + body).digest('hex');\nreturn { json: { path, body, timestamp, signature } };"
       },
       "id": "00000000-0000-4000-8000-000000000032",
       "name": "Sign request",
@@ -90,7 +90,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL }}/n8n/automation-events",
+        "url": "={{ $env.LENDLOOP_CONVEX_SITE_URL + $json.path }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
