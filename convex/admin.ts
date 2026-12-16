@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
+import { recordAudit } from "./lib/audit";
 import { fail, requireAdmin } from "./lib/auth";
 import { todayUtc } from "./lib/dates";
 import { activityFor, isOverdue } from "./lib/loanHelpers";
@@ -71,10 +72,13 @@ export const users = query({
 export const setTrustedLender = mutation({
   args: { userId: v.id("users"), trusted: v.boolean() },
   handler: async (ctx, { userId, trusted }) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
     const user = await ctx.db.get(userId);
     if (!user) fail("NOT_FOUND", "User not found.");
+    if (user.trustedLender === trusted) return; // no change, nothing to log
     await ctx.db.patch(userId, { trustedLender: trusted });
+    await recordAudit(ctx, admin, "user.trusted_lender", userId,
+      trusted ? `Marked ${user.firstName} as a Trusted Lender` : `Removed Trusted Lender from ${user.firstName}`);
   },
 });
 
@@ -124,10 +128,33 @@ export const automationHealth = query({
 export const retryDelivery = mutation({
   args: { outboxId: v.id("outbox") },
   handler: async (ctx, { outboxId }) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
     const row = await ctx.db.get(outboxId);
     if (!row || row.status !== "failed") fail("CONFLICT", "Only failed deliveries can be retried.");
     await ctx.db.patch(outboxId, { status: "pending", attempts: 0, lastError: undefined });
+    await recordAudit(ctx, admin, "delivery.retried", outboxId,
+      `Retried a failed ${row.type} notification (${row.attempts} earlier attempt(s))`);
     await ctx.scheduler.runAfter(0, internal.notifications.deliver, { outboxId });
+  },
+});
+
+/** The 50 most recent admin actions, newest first. */
+export const auditLog = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const entries = await ctx.db.query("auditLog").order("desc").take(50);
+    return Promise.all(
+      entries.map(async (e) => ({
+        _id: e._id,
+        at: e._creationTime,
+        actor: e.actorId
+          ? ((await ctx.db.get(e.actorId))?.firstName ?? "Deleted user")
+          : "CLI / dashboard",
+        action: e.action,
+        targetId: e.targetId,
+        details: e.details,
+      })),
+    );
   },
 });

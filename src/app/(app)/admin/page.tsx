@@ -16,10 +16,11 @@ export default function AdminPage() {
   if (me?.role !== "admin") return <Empty>Admins only.</Empty>;
   return (
     <>
-      <PageTitle title="Admin" subtitle="Automation health, people and every loan." />
+      <PageTitle title="Admin" subtitle="Automation health, people, the audit log and every loan." />
       <div className="space-y-10">
         <AutomationHealth />
         <Users />
+        <AuditLog />
         <AllLoans />
       </div>
     </>
@@ -122,6 +123,26 @@ function Users() {
           </tbody>
         </table>
       </div>
+    </Section>
+  );
+}
+
+/** Last 50 admin actions. Read-only: the log can't be edited from the app. */
+function AuditLog() {
+  const entries = useQuery(api.admin.auditLog);
+  if (!entries) return <Loading />;
+  return (
+    <Section title="Audit log">
+      {entries.length === 0 ? <Empty>No admin actions yet.</Empty> : (
+        <ul className="card divide-y divide-stone-100 py-1 text-sm">
+          {entries.map((e) => (
+            <li key={e._id} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+              <span><strong>{e.actor}</strong> · {e.details}</span>
+              <span className="text-xs text-stone-500" title={new Date(e.at).toLocaleString()}>{timeAgo(e.at)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
   );
 }

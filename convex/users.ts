@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { recordAudit } from "./lib/audit";
 import { fail, getCurrentUser } from "./lib/auth";
 import { role } from "./schema";
 
@@ -66,7 +67,13 @@ export const setRole = internalMutation({
     if (matches.length !== 1) {
       throw new Error(`Expected 1 user with that email, found ${matches.length}. Sign in once first.`);
     }
-    await ctx.db.patch(matches[0]._id, { role });
-    return { userId: matches[0]._id, role };
+    const user = matches[0];
+    if (user.role !== role) {
+      await ctx.db.patch(user._id, { role });
+      // No signed-in actor here: only someone with deploy access can run this.
+      await recordAudit(ctx, null, "user.role", user._id,
+        `Changed ${user.firstName}'s role from ${user.role} to ${role}`);
+    }
+    return { userId: user._id, role };
   },
 });

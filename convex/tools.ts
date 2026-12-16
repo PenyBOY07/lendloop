@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { recordAudit } from "./lib/audit";
 import { fail, getCurrentUser, isAdmin, requireUser } from "./lib/auth";
 import { todayUtc } from "./lib/dates";
 import { availabilityOf } from "./lib/loanHelpers";
@@ -193,5 +194,15 @@ export const remove = mutation({
       await enqueueLoanEvent(ctx, "loan.cancelled", loan._id, loan.borrowerId);
     }
     await ctx.db.patch(toolId, { removedAt: Date.now(), removedBy: me._id });
+    // Removing your own listing is ordinary use; removing someone else's is
+    // moderation, so it's audited.
+    if (!owner) {
+      const ownerName = (await ctx.db.get(tool.ownerId))?.firstName ?? "unknown";
+      const cancelled = open.length + future.length;
+      await recordAudit(ctx, me, "tool.removed_by_admin", toolId,
+        `Removed ${ownerName}'s listing "${tool.name}"` +
+          (cancelled ? `, cancelling ${cancelled} request(s)` : "") +
+          (availability === "on_loan" ? " (it was on loan)" : ""));
+    }
   },
 });

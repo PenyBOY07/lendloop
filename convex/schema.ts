@@ -47,6 +47,14 @@ export const loanEventType = v.union(
   v.literal("loan.returned"),
 );
 
+/** Admin actions recorded in the audit log. */
+export const auditAction = v.union(
+  v.literal("user.trusted_lender"),
+  v.literal("user.role"),
+  v.literal("tool.removed_by_admin"),
+  v.literal("delivery.retried"),
+);
+
 export default defineSchema({
   users: defineTable({
     // Clerk's stable identifier for the person ("issuer|subject").
@@ -133,4 +141,19 @@ export default defineSchema({
     .index("by_key", ["idempotencyKey"])
     .index("by_loan", ["loanId"])
     .index("by_kind", ["kind"]),
+
+  /**
+   * Who used admin powers, on what, and when (`_creationTime`, set by Convex).
+   * Append-only: no function updates or deletes these rows. Written in the
+   * same transaction as the change (see lib/audit.ts). Holds ids and first
+   * names, never emails.
+   */
+  auditLog: defineTable({
+    // Absent when the action came from the CLI or dashboard (deploy key).
+    actorId: v.optional(v.id("users")),
+    action: auditAction,
+    // The affected user, tool or outbox row.
+    targetId: v.string(),
+    details: v.string(),
+  }),
 });

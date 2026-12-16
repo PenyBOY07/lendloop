@@ -155,7 +155,7 @@ flowchart LR
   end
   subgraph Convex
     Q[Queries / mutations<br/>RBAC on every call]
-    DB[(tables: users, tools,<br/>loans, outbox,<br/>automationEvents)]
+    DB[(tables: users, tools,<br/>loans, outbox,<br/>automationEvents, auditLog)]
     D[deliver action<br/>retries + backoff]
     H[HTTP actions<br/>/n8n/*  HMAC-verified]
   end
@@ -240,12 +240,19 @@ Every rule is enforced inside Convex functions (`convex/lib/auth.ts`:
 | Edit or remove a listing | Its owner (admin can also remove) |
 | Approve, decline, mark returned | The tool's owner |
 | Cancel a request | Its borrower (while pending, or approved but not started) |
-| See all loans, mark a lender Trusted, retry failed deliveries | Admin |
+| See all loans and the audit log, mark a lender Trusted, retry failed deliveries | Admin |
 
 - Identity comes from the verified JWT (`ctx.auth.getUserIdentity()`). Clients
   never pass a user id, name, email or role.
 - New users are always `user`. `users:setRole` is an `internalMutation`, so
   clients can't call it at all.
+- **Audit log.** Every use of admin powers writes an `auditLog` row in the same
+  transaction as the change: Trusted Lender changes, removing someone else's
+  listing, retrying a failed delivery, and role changes made from the CLI
+  (recorded with actor "CLI / dashboard"). Each row has the actor, action,
+  target id, a short summary and the time. No function edits or deletes
+  rows, and they hold first names, never emails. The admin page shows the
+  latest 50.
 - `proxy.ts` (Next.js 16's renamed middleware) also redirects signed-out
   visitors away from app routes. That's for UX; the security boundary is Convex.
 - Errors use `ConvexError` codes (`UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`,
@@ -363,7 +370,7 @@ Checks run locally:
 - **Failure path:** with Mailpit stopped (`docker compose stop mailpit`), the
   loan shows "email failed" and the error workflow records the failure on the
   admin page.
-- **RBAC:** `npm run check:rbac` passes 11 out of 11 checks.
+- **RBAC:** `npm run check:rbac` passes 12 out of 12 checks.
 
 Run the overdue workflow on demand:
 
@@ -413,8 +420,9 @@ What changes for production:
   - The hand-written outbox and retry could become the Convex Workpool or
     Action Retrier components.
 - **Privacy operations:** add account deletion (cascade or anonymise loans and
-  automation events), an audit log of admin actions, and alerting on
-  `failedDeliveries` and `workflowErrors`.
+  automation events), a retention policy for the audit log, and alerting on
+  `failedDeliveries` and `workflowErrors`. Convex Enterprise can also stream
+  audit logs to your own S3 bucket (`log.audit`).
 
 ---
 
@@ -428,12 +436,12 @@ convex/
   users.ts               store-on-sign-in, me, setRole (internal)
   tools.ts               public list, board, my listings, create/update/remove
   loans.ts               request/approve/decline/return/cancel, my requests, incoming
-  admin.ts               all loans, people, trusted lender, automation health, retry
+  admin.ts               all loans, people, trusted lender, automation health, retry, audit log
   notifications.ts       outbox → signed delivery with retries
   automation.ts          overdue query + idempotent event recording (internal)
   http.ts                HMAC-verified endpoints for n8n
   crons.ts, seed.ts
-  lib/                   auth, hmac, dates, validation, loan helpers
+  lib/                   auth, audit, hmac, dates, validation, loan helpers
 src/
   proxy.ts               Clerk route protection
   app/page.tsx           public landing page

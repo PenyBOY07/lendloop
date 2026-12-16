@@ -41,6 +41,7 @@ const cases = [
   ["Non-owner removes a listing", as("asha"), "tools:remove", { toolId: tent._id }, "FORBIDDEN"],
   ["User reads every loan (admin only)", as("ben"), "admin:allLoans", {}, "FORBIDDEN"],
   ["User marks someone Trusted (admin only)", as("ben"), "admin:setTrustedLender", { userId: ben._id, trusted: true }, "FORBIDDEN"],
+  ["User reads the audit log (admin only)", as("ben"), "admin:auditLog", {}, "FORBIDDEN"],
   ["User borrows their own tool", as("asha"), "loans:request", { toolId: drill._id, startDate: "2030-01-01", endDate: "2030-01-02" }, "INVALID"],
 ];
 
