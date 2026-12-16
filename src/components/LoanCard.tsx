@@ -4,7 +4,7 @@ import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { api } from "../../convex/_generated/api";
-import { errorMessage, formatRange, timeAgo } from "@/lib/format";
+import { errorMessage, formatRange, localIsoDate, timeAgo } from "@/lib/format";
 import { ActivityList, ErrorText, LoanStatusBadge, TrustedBadge } from "./ui";
 
 type Loan = NonNullable<FunctionReturnType<typeof api.loans.incoming>>[number];
@@ -35,7 +35,9 @@ export function LoanCard({ loan, as }: { loan: Loan; as: "lender" | "borrower" }
   };
 
   const who = as === "lender" ? "Borrower" : "Lender";
-  const canCancel = as === "borrower" && (loan.status === "pending" || (loan.status === "approved" && !loan.started));
+  // "Started" uses the viewer's local date; the server accepts any timezone's today.
+  const started = loan.startDate <= localIsoDate();
+  const canCancel = as === "borrower" && (loan.status === "pending" || (loan.status === "approved" && !started));
 
   return (
     <li className="card">
@@ -47,7 +49,7 @@ export function LoanCard({ loan, as }: { loan: Loan; as: "lender" | "borrower" }
           </h3>
           <p className="text-sm text-stone-600">{formatRange(loan.startDate, loan.endDate)}</p>
         </div>
-        <LoanStatusBadge status={loan.status} overdue={loan.overdue} started={loan.started} />
+        <LoanStatusBadge status={loan.status} overdue={loan.overdue} started={started} />
       </div>
 
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-700">
@@ -69,7 +71,7 @@ export function LoanCard({ loan, as }: { loan: Loan; as: "lender" | "borrower" }
             <button className="btn-secondary" disabled={busy} onClick={run(() => decline({ loanId: loan._id }))}>Decline</button>
           </>
         )}
-        {as === "lender" && loan.status === "approved" && loan.started && (
+        {as === "lender" && loan.status === "approved" && started && (
           <button className="btn-primary" disabled={busy} onClick={run(() => markReturned({ loanId: loan._id }))}>Mark returned</button>
         )}
         {canCancel && (

@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { fail, getCurrentUser, requireUser } from "./lib/auth";
-import { daysBetween, isIsoDate, rangesOverlap, todayUtc } from "./lib/dates";
+import { daysBetween, isIsoDate, rangesOverlap, todayAnywhere, todayUtc } from "./lib/dates";
 import { activityFor, approvedLoansFor, isOverdue } from "./lib/loanHelpers";
 import { cleanText } from "./lib/validate";
 import { enqueueLoanEvent } from "./notifications";
@@ -35,7 +35,8 @@ export const request = mutation({
     const today = todayUtc();
     const { startDate, endDate } = args;
     if (!isIsoDate(startDate) || !isIsoDate(endDate)) fail("INVALID", "Dates must be YYYY-MM-DD.");
-    if (startDate < today) fail("INVALID", "Start date can't be in the past.");
+    // The user's "today" may differ from UTC's by a day; accept any timezone's.
+    if (startDate < todayAnywhere().earliest) fail("INVALID", "Start date can't be in the past.");
     if (endDate < startDate) fail("INVALID", "End date must be on or after the start date.");
     if (daysBetween(startDate, endDate) + 1 > MAX_LOAN_DAYS)
       fail("INVALID", `Loans can be at most ${MAX_LOAN_DAYS} days.`);
@@ -73,8 +74,7 @@ export const approve = mutation({
   handler: async (ctx, { loanId }) => {
     const loan = await loanForOwner(ctx, loanId);
     if (loan.status !== "pending") fail("CONFLICT", "This request has already been handled.");
-    const today = todayUtc();
-    if (loan.endDate < today) fail("CONFLICT", "This request's dates have passed.");
+    if (loan.endDate < todayAnywhere().earliest) fail("CONFLICT", "This request's dates have passed.");
     const tool = await ctx.db.get(loan.toolId);
     if (!tool || tool.removedAt) fail("NOT_FOUND", "Listing not found.");
 
@@ -116,7 +116,7 @@ export const markReturned = mutation({
   handler: async (ctx, { loanId }) => {
     const loan = await loanForOwner(ctx, loanId);
     if (loan.status !== "approved") fail("CONFLICT", "Only an active loan can be marked returned.");
-    if (loan.startDate > todayUtc()) fail("CONFLICT", "This loan hasn't started yet.");
+    if (loan.startDate > todayAnywhere().latest) fail("CONFLICT", "This loan hasn't started yet.");
     await ctx.db.patch(loanId, { status: "returned", returnedAt: Date.now() });
     await enqueueLoanEvent(ctx, "loan.returned", loanId, loan.borrowerId);
   },
@@ -130,7 +130,7 @@ export const cancel = mutation({
     const loan = await ctx.db.get(loanId);
     if (!loan) fail("NOT_FOUND", "Request not found.");
     if (loan.borrowerId !== me._id) fail("FORBIDDEN", "You can only cancel your own requests.");
-    const notStarted = loan.status === "approved" && loan.startDate > todayUtc();
+    const notStarted = loan.status === "approved" && loan.startDate > todayAnywhere().earliest;
     if (loan.status !== "pending" && !notStarted)
       fail("CONFLICT", "This request can no longer be cancelled.");
     await ctx.db.patch(loanId, { status: "cancelled", decidedAt: Date.now() });
@@ -165,7 +165,6 @@ async function loanView(
     message: loan.message,
     status: loan.status,
     overdue: isOverdue(loan, today),
-    started: loan.startDate <= today,
     activity: await activityFor(ctx, loan._id),
   };
 }
