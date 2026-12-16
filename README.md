@@ -311,7 +311,7 @@ from `n8n/.env`.
 
 | Failure | What happens |
 | --- | --- |
-| n8n down or returning 5xx/408/429 | `deliver` retries after 10s, 1m, 5m and 30m (with 20% jitter), 5 attempts in total |
+| n8n down or returning 5xx/404/408/429 | `deliver` retries after 10s, 1m, 5m and 30m (with 20% jitter), 5 attempts in total. n8n returns 404 while a workflow is restarting or unpublished |
 | n8n returns another 4xx (such as a bad signature) | Not retried, because it won't fix itself. Marked failed straight away |
 | All retries used up | Outbox row marked `failed`. The admin page lists it with a **Retry** button |
 | SMTP fails for a loan event | The email node retries 3 times (5s apart). Then the failure branch writes `failed` back to Convex (shown on the loan) and fails the execution, which triggers the error workflow |

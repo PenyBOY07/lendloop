@@ -109,13 +109,14 @@ export const deliver = internalAction({
           body,
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        // 5xx / 408 / 429 are worth retrying; other 4xx (e.g. 401 bad signature)
-        // won't fix themselves, so fail fast and surface it.
+        // 5xx / 408 / 429 are worth retrying. So is 404: n8n returns it while a
+        // workflow is restarting or not yet published. Other 4xx (e.g. 401 bad
+        // signature) won't fix themselves, so fail fast and surface it.
         outcome = res.ok
           ? { ok: true, retryable: false }
           : {
               ok: false,
-              retryable: res.status >= 500 || res.status === 408 || res.status === 429,
+              retryable: res.status >= 500 || [404, 408, 429].includes(res.status),
               error: `n8n responded HTTP ${res.status}`,
             };
       } catch (e) {
