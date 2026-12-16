@@ -302,8 +302,10 @@ from `n8n/.env`.
 - Write-backs upsert on `idempotencyKey`. `sent` is terminal, so a late retry
   reporting `failed` can't overwrite a success, and a failure can later be
   upgraded to `sent`.
-- Overdue reminders are keyed per loan per day, so re-running the schedule
-  never sends a second email the same day.
+- Overdue reminders are keyed per loan per day, and Convex only returns loans
+  not yet marked reminded today, so a normal re-run sends nothing new.
+  Delivery is at-least-once: if the email goes out but the write-back to Convex
+  fails, the loan isn't marked reminded and the next run emails it again.
 
 ---
 
